@@ -133,6 +133,11 @@ var GlobalFlags = []cli.Flag{
 		Usage:   "Loopback HTTP port for the in-app Flutter semantics bridge on droidsim (-1 auto-discover via logcat, >0 fixed port, 0 disables)",
 		EnvVars: []string{"MAESTRO_FLUTTER_BRIDGE_PORT"},
 	},
+	&cli.BoolFlag{
+		Name:    "no-droidsim-crash-retry",
+		Usage:   "Disable automatic 1x flow retry on droidsim app crash (DROIDSIM-RUN crash signal or control socket missing)",
+		EnvVars: []string{"MAESTRO_NO_DROIDSIM_CRASH_RETRY"},
+	},
 	&cli.StringFlag{
 		Name:    "start-simulator",
 		Usage:   "Start iOS simulator by name or UDID (e.g., 'iPhone 15 Pro')",
