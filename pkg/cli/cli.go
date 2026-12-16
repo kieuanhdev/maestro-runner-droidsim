@@ -127,6 +127,12 @@ var GlobalFlags = []cli.Flag{
 		Usage:   "Flow tags that mean emulator-only, besides emulator-only itself: such flows never run on droidsim and are reported skipped when no emulator is in the run (comma-separated)",
 		EnvVars: []string{"MAESTRO_EMULATOR_TAGS"},
 	},
+	&cli.IntFlag{
+		Name:    "flutter-bridge-port",
+		Value:   -1,
+		Usage:   "Loopback HTTP port for the in-app Flutter semantics bridge on droidsim (-1 auto-discover via logcat, >0 fixed port, 0 disables)",
+		EnvVars: []string{"MAESTRO_FLUTTER_BRIDGE_PORT"},
+	},
 	&cli.StringFlag{
 		Name:    "start-simulator",
 		Usage:   "Start iOS simulator by name or UDID (e.g., 'iPhone 15 Pro')",

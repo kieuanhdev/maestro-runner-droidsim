@@ -660,6 +660,7 @@ type RunConfig struct {
 
 	// Flutter
 	NoFlutterFallback bool // Disable automatic Flutter VM Service fallback
+	FlutterBridgePort int  // Loopback HTTP port for in-app Flutter bridge on droidsim (-1 auto-discover, >0 fixed, 0 disables)
 
 	// Android driver — TCP forward override
 	// Forces TCP-to-TCP adb forward instead of the Unix-socket forward
@@ -936,6 +937,7 @@ func runTest(c *cli.Context) error {
 		NoAppInstall:       getBool("no-app-install"),
 		NoDriverInstall:    getBool("no-driver-install"),
 		NoFlutterFallback:  getBool("no-flutter-fallback"),
+		FlutterBridgePort:  getInt("flutter-bridge-port"),
 		AndroidTCPForward:  getBool("android-tcp-forward"),
 		Artifacts:          parseArtifactMode(getString("artifacts")),
 		UpdateScreenshots:  getBool("update-screenshots"),
