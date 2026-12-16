@@ -44,20 +44,23 @@ type Client struct {
 	MinInterval   time.Duration
 	LaunchTimeout time.Duration
 
-	fetchMu   sync.Mutex // one dump in flight; never held with mu while waiting
-	mu        sync.Mutex
-	snap      *snapshot
-	gen       int // bumped by Invalidate; a dump read across a bump is not cached
-	lastFetch time.Time
-	dispW     int // display size of the last dump, for clipping
-	dispH     int
-	selectors map[string]*uiSelector
-	elements  map[string]uiautomator2.ElementRect
-	nextID    int
-	clipboard string
-	launchers map[string]string
-	settleOn  bool // fast settle mode (settle.go)
-	settleCfg core.SettleConfig
+	fetchMu            sync.Mutex // one dump in flight; never held with mu while waiting
+	mu                 sync.Mutex
+	snap               *snapshot
+	gen                int // bumped by Invalidate; a dump read across a bump is not cached
+	lastFetch          time.Time
+	dispW              int // display size of the last dump, for clipping
+	dispH              int
+	selectors          map[string]*uiSelector
+	elements           map[string]uiautomator2.ElementRect
+	nextID             int
+	clipboard          string
+	launchers          map[string]string
+	settleOn           bool // fast settle mode (settle.go)
+	settleCfg          core.SettleConfig
+	idleStreak         int
+	gestureIdlePoll    time.Duration
+	gestureIdleTimeout time.Duration
 }
 
 // snapshot is one view dump, converted and parsed.
@@ -74,6 +77,8 @@ var (
 	_ uia2driver.UIA2Client          = (*Client)(nil)
 	_ uia2driver.TextEraser          = (*Client)(nil)
 	_ uia2driver.DirectKeyboardHider = (*Client)(nil)
+	_ uia2driver.AnimationWaiter     = (*Client)(nil)
+	_ uia2driver.GestureIdleWaiter   = (*Client)(nil)
 )
 
 // NewClient returns a client for the instance behind sock. shell runs adb
@@ -111,6 +116,20 @@ func (c *Client) FlutterBridge() *droidsim.FlutterBridge {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.bridge
+}
+
+func (c *Client) activeBridge() *droidsim.FlutterBridge {
+	b := c.FlutterBridge()
+	if b != nil && b.Available() {
+		return b
+	}
+	return nil
+}
+
+func (c *Client) handleBridgeError(b *droidsim.FlutterBridge, err error) {
+	if b != nil && droidsim.IsBridgeTransportError(err) {
+		b.SetAvailable(false)
+	}
 }
 
 func (c *Client) dumpViews(cx context.Context) (*droidsim.ViewDump, error) {

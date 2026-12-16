@@ -78,6 +78,21 @@ type DirectKeyboardHider interface {
 	DirectHideKeyboard() (handled bool, err error)
 }
 
+// AnimationWaiter is optionally implemented by a UIA2Client (droidsim Flutter
+// bridge) to wait for animations/frame queues to settle before timing out.
+type AnimationWaiter interface {
+	WaitForAnimationToEnd(timeoutMs int) (handled bool, message string, err error)
+}
+
+// GestureIdleWaiter is optionally implemented by a UIA2Client (droidsim Flutter
+// bridge) to wait for the app scheduler to become idle before executing a
+// pointer gesture (tap, doubleTap, longPress, swipe, scroll). When WaitGestureIdle
+// returns true, selector-based callers re-find the element after waiting so they
+// use fresh post-animation bounds.
+type GestureIdleWaiter interface {
+	WaitGestureIdle(op string) (waited bool)
+}
+
 // Driver implements core.Driver using UIAutomator2.
 type Driver struct {
 	client UIA2Client
