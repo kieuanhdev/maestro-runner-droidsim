@@ -57,7 +57,7 @@ func (c *Client) WaitForApp(appID string, timeout time.Duration) error {
 	for {
 		if c.sock.SocketExists() {
 			cx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			d, err := c.sock.DumpViews(cx)
+			d, err := c.dumpViews(cx)
 			cancel()
 			switch {
 			case err != nil:

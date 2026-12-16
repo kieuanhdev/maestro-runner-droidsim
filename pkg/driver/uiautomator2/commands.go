@@ -470,6 +470,15 @@ func (d *Driver) eraseText(step *flow.EraseTextStep) *core.CommandResult {
 		chars = 50 // default
 	}
 
+	if eraser, ok := d.client.(TextEraser); ok {
+		if handled, err := eraser.EraseText(chars); handled {
+			if err != nil {
+				return errorResult(err, fmt.Sprintf("Failed to erase text: %v", err))
+			}
+			return successResult(fmt.Sprintf("Erased %d characters", chars), nil)
+		}
+	}
+
 	// Try optimized approach first (Clear or text replacement)
 	// This is much faster than pressing delete key N times (3 HTTP calls vs N calls)
 	active, err := d.client.ActiveElement()
@@ -524,6 +533,15 @@ func (d *Driver) eraseText(step *flow.EraseTextStep) *core.CommandResult {
 }
 
 func (d *Driver) hideKeyboard(_ *flow.HideKeyboardStep) *core.CommandResult {
+	if hider, ok := d.client.(DirectKeyboardHider); ok {
+		if handled, err := hider.DirectHideKeyboard(); handled {
+			if err != nil {
+				return errorResult(err, fmt.Sprintf("Failed to hide keyboard: %v", err))
+			}
+			return successResult("Keyboard hidden", nil)
+		}
+	}
+
 	// Appium's /appium/device/hide_keyboard is a no-op on some devices (notably
 	// several Samsung models): it returns success without closing the keyboard,
 	// so the next coordinate tap lands on the keyboard overlay (#42). We verify

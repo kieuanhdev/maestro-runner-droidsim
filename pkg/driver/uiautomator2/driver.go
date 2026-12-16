@@ -66,6 +66,18 @@ type UIA2Client interface {
 	SetAppiumSettings(settings map[string]interface{}) error
 }
 
+// TextEraser is optionally implemented by a UIA2Client (droidsim Flutter bridge)
+// that can delete count characters from the focused field in one call.
+type TextEraser interface {
+	EraseText(count int) (handled bool, err error)
+}
+
+// DirectKeyboardHider is optionally implemented by a UIA2Client (droidsim Flutter
+// bridge) that dismisses focus directly without inspecting dumpsys InputMethod.
+type DirectKeyboardHider interface {
+	DirectHideKeyboard() (handled bool, err error)
+}
+
 // Driver implements core.Driver using UIAutomator2.
 type Driver struct {
 	client UIA2Client

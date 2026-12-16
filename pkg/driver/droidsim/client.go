@@ -17,6 +17,7 @@ import (
 	"github.com/devicelab-dev/maestro-runner/pkg/core"
 	uia2driver "github.com/devicelab-dev/maestro-runner/pkg/driver/uiautomator2"
 	"github.com/devicelab-dev/maestro-runner/pkg/droidsim"
+	"github.com/devicelab-dev/maestro-runner/pkg/logger"
 	"github.com/devicelab-dev/maestro-runner/pkg/uiautomator2"
 )
 
@@ -35,8 +36,9 @@ const (
 
 // Client implements uia2driver.UIA2Client over a droidsim control socket.
 type Client struct {
-	sock  *droidsim.Client
-	shell droidsim.Shell // the device's raw adb shell (not the Shell shim)
+	sock   *droidsim.Client
+	shell  droidsim.Shell // the device's raw adb shell (not the Shell shim)
+	bridge *droidsim.FlutterBridge
 
 	CacheTTL      time.Duration
 	MinInterval   time.Duration
@@ -68,7 +70,11 @@ type snapshot struct {
 	asked   map[string]bool
 }
 
-var _ uia2driver.UIA2Client = (*Client)(nil)
+var (
+	_ uia2driver.UIA2Client          = (*Client)(nil)
+	_ uia2driver.TextEraser          = (*Client)(nil)
+	_ uia2driver.DirectKeyboardHider = (*Client)(nil)
+)
 
 // NewClient returns a client for the instance behind sock. shell runs adb
 // shell commands on the device (am start, pm path).
@@ -87,6 +93,41 @@ func NewClient(sock *droidsim.Client, shell droidsim.Shell) *Client {
 
 // Socket returns the control-socket client.
 func (c *Client) Socket() *droidsim.Client { return c.sock }
+
+// SetFlutterBridge sets an explicit FlutterBridge and probes /ping.
+func (c *Client) SetFlutterBridge(b *droidsim.FlutterBridge) {
+	c.mu.Lock()
+	c.bridge = b
+	c.snap = nil
+	c.gen++
+	c.mu.Unlock()
+	if b != nil {
+		_ = b.Ping()
+	}
+}
+
+// FlutterBridge returns the configured bridge client, or nil if disabled.
+func (c *Client) FlutterBridge() *droidsim.FlutterBridge {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bridge
+}
+
+func (c *Client) dumpViews(cx context.Context) (*droidsim.ViewDump, error) {
+	d, err := c.sock.DumpViews(cx)
+	if err != nil {
+		return nil, err
+	}
+	if b := c.FlutterBridge(); b != nil && b.Available() {
+		sem, berr := b.Semantics()
+		if berr != nil {
+			logger.Debug("droidsim: flutter bridge /semantics failed: %v", berr)
+		} else {
+			droidsim.GraftFlutter(d, sem)
+		}
+	}
+	return d, nil
+}
 
 func ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), droidsim.DefaultCmdTimeout)
@@ -153,7 +194,7 @@ func (c *Client) snapshotFor(key string) (*snapshot, error) {
 func (c *Client) fetch() (*snapshot, error) {
 	cx, cancel := ctx()
 	defer cancel()
-	d, err := c.sock.DumpViews(cx)
+	d, err := c.dumpViews(cx)
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +415,18 @@ func (c *Client) focusedAt(r uiautomator2.ElementRect) bool {
 	return x >= r.X && x < r.X+r.Width && y >= r.Y && y < r.Y+r.Height
 }
 
-// clearFocused deletes the focused field's text through the IME.
+// clearFocused deletes the focused field's text through the Flutter bridge
+// when available (falling back on 409) or through the IME.
 func (c *Client) clearFocused() error {
+	if b := c.FlutterBridge(); b != nil && b.Available() {
+		_, err := b.Erase(-1)
+		if err == nil {
+			logger.Debug("droidsim: clearFocused routed via flutter bridge /erase(-1)")
+			c.Invalidate()
+			return nil
+		}
+		logger.Debug("droidsim: flutter bridge /erase(-1) fallback (%v)", err)
+	}
 	if err := c.cmd("input key CTRL+A"); err != nil {
 		return err
 	}
@@ -386,6 +437,22 @@ func (c *Client) clearFocused() error {
 	// is best effort: an ERR (no editor) leaves the DEL above as the result.
 	_ = c.cmd("input delete 100000 100000")
 	return nil
+}
+
+// EraseText deletes count characters via the Flutter bridge when available.
+func (c *Client) EraseText(count int) (bool, error) {
+	b := c.FlutterBridge()
+	if b == nil || !b.Available() {
+		return false, nil
+	}
+	_, err := b.Erase(count)
+	if err == nil {
+		logger.Debug("droidsim: eraseText(%d) routed via flutter bridge /erase", count)
+		c.Invalidate()
+		return true, nil
+	}
+	logger.Debug("droidsim: flutter bridge /erase(%d) fallback (%v)", count, err)
+	return false, nil
 }
 
 // textAt re-reads the text of the element at r.
@@ -611,17 +678,47 @@ func (c *Client) DragAndDrop(fromX, fromY, toX, toY, holdMs, moveMs int) error {
 // Back presses BACK.
 func (c *Client) Back() error { return c.cmd("input key BACK") }
 
-// HideKeyboard is a no-op: droidsim shows no soft keyboard (text comes from
-// the host IME).
-func (c *Client) HideKeyboard() error { return nil }
+// HideKeyboard unfocuses the active Flutter field via the bridge when available.
+func (c *Client) HideKeyboard() error {
+	b := c.FlutterBridge()
+	if b == nil || !b.Available() {
+		return nil
+	}
+	err := b.Unfocus()
+	c.Invalidate()
+	logger.Debug("droidsim: HideKeyboard routed via flutter bridge /unfocus (err=%v)", err)
+	return err
+}
+
+// DirectHideKeyboard implements uia2driver.DirectKeyboardHider for hideKeyboard.
+func (c *Client) DirectHideKeyboard() (bool, error) {
+	b := c.FlutterBridge()
+	if b == nil || !b.Available() {
+		return false, nil
+	}
+	err := b.Unfocus()
+	c.Invalidate()
+	logger.Debug("droidsim: hideKeyboard routed via flutter bridge /unfocus (err=%v)", err)
+	return true, err
+}
 
 // PressKeyCode presses one Android key code.
 func (c *Client) PressKeyCode(keyCode int) error {
 	return c.cmd("input key " + strconv.Itoa(keyCode))
 }
 
-// typeText commits text to the focused editor through the host IME.
+// typeText commits text via the Flutter bridge /input when available (falling
+// back to the host IME over control.sock on 409 or unavailable).
 func (c *Client) typeText(text string) error {
+	if b := c.FlutterBridge(); b != nil && b.Available() {
+		_, err := b.Input(text, false)
+		if err == nil {
+			logger.Debug("droidsim: inputText routed via flutter bridge /input (%d bytes)", len(text))
+			c.Invalidate()
+			return nil
+		}
+		logger.Debug("droidsim: flutter bridge /input fallback (%v)", err)
+	}
 	cx, cancel := ctx()
 	defer cancel()
 	err := c.sock.Text(cx, text)
