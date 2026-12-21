@@ -86,9 +86,9 @@ type AnimationWaiter interface {
 
 // GestureIdleWaiter is optionally implemented by a UIA2Client (droidsim Flutter
 // bridge) to wait for the app scheduler to become idle before executing a
-// pointer gesture (tap, doubleTap, longPress, swipe, scroll). When WaitGestureIdle
-// returns true, selector-based callers re-find the element after waiting so they
-// use fresh post-animation bounds.
+// pointer gesture (tap, doubleTap, longPress, swipe, scroll). It returns true
+// only when the app was busy and it had to wait; selector-based callers then
+// re-find the element so they use fresh post-animation bounds.
 type GestureIdleWaiter interface {
 	WaitGestureIdle(op string) (waited bool)
 }

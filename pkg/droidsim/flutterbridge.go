@@ -24,6 +24,9 @@ const DefaultFlutterBridgePort = -1
 const (
 	bridgeShortTimeout = 500 * time.Millisecond
 	bridgeInputTimeout = 3 * time.Second
+	// /semantics awaits the next frame and serialises the whole tree, which
+	// takes well over bridgeShortTimeout on heavy screens.
+	bridgeSemanticsTimeout = 2 * time.Second
 )
 
 // ErrBridgeUnavailable is returned when the Flutter bridge is disabled or was
@@ -216,6 +219,18 @@ func IsBridgeTransportError(err error) bool {
 	return !strings.Contains(err.Error(), ": HTTP ")
 }
 
+// IsBridgeRequestNotSent reports whether err means the request never reached
+// the bridge (the connection could not be opened), so the app cannot have
+// acted on it. A timeout or reset after connecting is ambiguous: the app may
+// have applied the edit before the reply was lost.
+func IsBridgeRequestNotSent(err error) bool {
+	if errors.Is(err, ErrBridgeUnavailable) {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
 // ParseBridgeLogLine parses a flutter logcat line containing
 // `AUTOTEST_BRIDGE listening port=<port> pkg=<packageName> pid=<pid>`.
 func ParseBridgeLogLine(line string) (port int, pkg string, pid int, ok bool) {
@@ -277,7 +292,7 @@ func (b *FlutterBridge) Semantics() (*SemanticsDump, error) {
 	if !b.Available() {
 		return nil, ErrBridgeUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), bridgeShortTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), bridgeSemanticsTimeout)
 	defer cancel()
 	body, status, err := b.do(ctx, http.MethodGet, "/semantics", nil)
 	if err != nil {
@@ -439,9 +454,7 @@ func GraftFlutter(d *ViewDump, sem *SemanticsDump) bool {
 	}
 	var roots []*Node
 	for _, sn := range sem.Roots {
-		if n := convertSemanticsNode(sn); n != nil {
-			roots = append(roots, n)
-		}
+		roots = append(roots, convertSemanticsNode(sn)...)
 	}
 	if len(roots) == 0 {
 		return false
@@ -483,14 +496,18 @@ func isFlutterHostClass(cls string) bool {
 		strings.Contains(cls, "FlutterTextureView")
 }
 
-func convertSemanticsNode(sn SemanticsNode) *Node {
-	if len(sn.Bounds) != 4 {
-		return nil
+// convertSemanticsNode converts sn and its subtree. A node without usable
+// bounds (an empty or off-screen container) is left out, but its children are
+// kept in its place: they can still be on screen.
+func convertSemanticsNode(sn SemanticsNode) []*Node {
+	if !validSemanticsBounds(sn.Bounds) {
+		var out []*Node
+		for _, c := range sn.Children {
+			out = append(out, convertSemanticsNode(c)...)
+		}
+		return out
 	}
 	l, t, r, b := sn.Bounds[0], sn.Bounds[1], sn.Bounds[2], sn.Bounds[3]
-	if r <= l || b <= t || r <= 0 || b <= 0 {
-		return nil
-	}
 
 	cls := "android.view.View"
 	if sn.TextField {
@@ -557,11 +574,17 @@ func convertSemanticsNode(sn SemanticsNode) *Node {
 	if len(sn.Children) > 0 {
 		children := make([]*Node, 0, len(sn.Children))
 		for _, c := range sn.Children {
-			if cn := convertSemanticsNode(c); cn != nil {
-				children = append(children, cn)
-			}
+			children = append(children, convertSemanticsNode(c)...)
 		}
 		node.Children = children
 	}
-	return node
+	return []*Node{node}
+}
+
+func validSemanticsBounds(bounds []int) bool {
+	if len(bounds) != 4 {
+		return false
+	}
+	l, t, r, b := bounds[0], bounds[1], bounds[2], bounds[3]
+	return r > l && b > t && r > 0 && b > 0
 }

@@ -379,3 +379,38 @@ func TestParseBridgeLogLineAndPingExpect(t *testing.T) {
 		t.Fatalf("pid mismatch = (%v, %q), want pid mismatch", ok, reason)
 	}
 }
+
+func TestGraftFlutterKeepsChildrenOfBoundlessNode(t *testing.T) {
+	d := &droidsim.ViewDump{Windows: []droidsim.Window{{Root: &droidsim.Node{Class: "io.flutter.embedding.android.FlutterView"}}}}
+	sem := &droidsim.SemanticsDump{Roots: []droidsim.SemanticsNode{{
+		NodeID: 1, Bounds: []int{0, 0, 0, 0},
+		Children: []droidsim.SemanticsNode{{NodeID: 2, Label: "OK", Bounds: []int{10, 10, 100, 50}, Clickable: true}},
+	}}}
+	if !droidsim.GraftFlutter(d, sem) {
+		t.Fatal("GraftFlutter = false, want the on-screen child grafted")
+	}
+	if findNodeByVirtualID(d.Windows[0].Root.Children, 2) == nil {
+		t.Error("child of a node without bounds was dropped")
+	}
+	if findNodeByVirtualID(d.Windows[0].Root.Children, 1) != nil {
+		t.Error("node without bounds was grafted")
+	}
+}
+
+func TestIsBridgeRequestNotSent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+	b := droidsim.NewFlutterBridgeAt(url)
+	b.SetAvailable(true)
+	_, err := b.Input("x", false)
+	if err == nil || !droidsim.IsBridgeRequestNotSent(err) {
+		t.Errorf("closed port: err=%v, IsBridgeRequestNotSent=false, want true", err)
+	}
+	if !droidsim.IsBridgeRequestNotSent(droidsim.ErrBridgeUnavailable) {
+		t.Error("ErrBridgeUnavailable should count as not sent")
+	}
+	if droidsim.IsBridgeRequestNotSent(errors.New("flutter bridge /input: HTTP 500: boom")) {
+		t.Error("an HTTP reply means the request was sent")
+	}
+}

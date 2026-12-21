@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/devicelab-dev/maestro-runner/pkg/core"
@@ -131,21 +130,6 @@ func NewClient(sock *droidsim.Client, shell droidsim.Shell) *Client {
 		elements:              map[string]uiautomator2.ElementRect{},
 		launchers:             map[string]string{},
 	}
-}
-
-func defaultHostProcessAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
-func defaultHostProcessKill(pid int) error {
-	if pid <= 0 {
-		return nil
-	}
-	return syscall.Kill(pid, syscall.SIGKILL)
 }
 
 func defaultHostProcessCommand(pid int) (string, error) {
@@ -524,7 +508,7 @@ func (c *Client) waitOldProcessGone(pid, port int) {
 		if cmdErr != nil || !isOwnApksimProcess(cmd, expectedConf) {
 			logger.Warn("droidsim: skipping kill -9 pid=%d: process command %q (err=%v) does not match apksim_engine + %q",
 				pid, strings.TrimSpace(cmd), cmdErr, expectedConf)
-		} else if err := killFn(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+		} else if err := killFn(pid); err != nil {
 			logger.Warn("droidsim: kill -9 pid=%d failed: %v", pid, err)
 		} else {
 			reapDeadline := time.Now().Add(time.Second)
@@ -932,11 +916,16 @@ func (c *Client) EraseText(count int) (bool, error) {
 		return true, nil
 	}
 	c.handleBridgeError(b, err)
-	if errors.Is(err, droidsim.ErrNoFocusedTextField) {
+	switch {
+	case errors.Is(err, droidsim.ErrNoFocusedTextField):
 		logger.Debug("droidsim: flutter bridge /erase(%d) returned 409; falling back to control.sock", count)
-		return false, nil
+	case droidsim.IsBridgeRequestNotSent(err):
+		logger.Debug("droidsim: flutter bridge /erase(%d) not delivered (%v); falling back to control.sock", count, err)
+	default:
+		// The app may already have erased: erasing again would remove more.
+		c.Invalidate()
+		return true, fmt.Errorf("flutter bridge /erase: no reply, text may be partly erased: %w", err)
 	}
-	logger.Debug("droidsim: flutter bridge /erase(%d) failed (%v); falling back to control.sock", count, err)
 	return false, nil
 }
 
@@ -1170,13 +1159,13 @@ func (c *Client) HideKeyboard() error {
 	if b == nil || !b.Available() {
 		return nil
 	}
-	err := b.Unfocus()
-	if err != nil {
+	if err := b.Unfocus(); err != nil {
+		// droidsim shows no soft keyboard, so there is nothing to fail on.
 		c.handleBridgeError(b, err)
+		logger.Debug("droidsim: HideKeyboard: flutter bridge /unfocus failed (%v); ignoring", err)
 	}
 	c.Invalidate()
-	logger.Debug("droidsim: HideKeyboard routed via flutter bridge /unfocus (err=%v)", err)
-	return err
+	return nil
 }
 
 // DirectHideKeyboard implements uia2driver.DirectKeyboardHider so hideKeyboard
@@ -1186,13 +1175,14 @@ func (c *Client) DirectHideKeyboard() (bool, error) {
 	if b == nil || !b.Available() {
 		return false, nil
 	}
-	err := b.Unfocus()
-	if err != nil {
+	if err := b.Unfocus(); err != nil {
+		// droidsim shows no soft keyboard, so a lost /unfocus leaves nothing
+		// covering the screen; the flow goes on as it did before the bridge.
 		c.handleBridgeError(b, err)
+		logger.Debug("droidsim: hideKeyboard: flutter bridge /unfocus failed (%v); ignoring", err)
 	}
 	c.Invalidate()
-	logger.Debug("droidsim: hideKeyboard routed via flutter bridge /unfocus (err=%v)", err)
-	return true, err
+	return true, nil
 }
 
 // PressKeyCode presses one Android key code.
@@ -1211,10 +1201,16 @@ func (c *Client) typeText(text string) error {
 			return nil
 		}
 		c.handleBridgeError(b, err)
-		if errors.Is(err, droidsim.ErrNoFocusedTextField) {
+		switch {
+		case errors.Is(err, droidsim.ErrNoFocusedTextField):
 			logger.Debug("droidsim: flutter bridge /input returned 409 (no focused text field); falling back to control.sock")
-		} else {
-			logger.Debug("droidsim: flutter bridge /input failed (%v); falling back to control.sock", err)
+		case droidsim.IsBridgeRequestNotSent(err):
+			logger.Debug("droidsim: flutter bridge /input not delivered (%v); falling back to control.sock", err)
+		default:
+			// The app may already hold the text: typing it again through the
+			// IME would enter it twice.
+			c.Invalidate()
+			return fmt.Errorf("flutter bridge /input: no reply, text may be partly entered: %w", err)
 		}
 	} else {
 		logger.Debug("droidsim: inputText routed via control.sock (flutter bridge unavailable)")

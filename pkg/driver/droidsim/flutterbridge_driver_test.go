@@ -650,3 +650,74 @@ func TestFlutterBridgeSharedLogcatDisambiguatesByInstancePID(t *testing.T) {
 		t.Fatalf("discovered bridge = %+v, want own instance port %d (not sibling %d)", b, mbMine.port(), mbSibling.port())
 	}
 }
+
+func TestWaitGestureIdleLayoutStableAndImmediateIdle(t *testing.T) {
+	c, f, _ := newTestClient(t)
+	f.mu.Lock()
+	f.dump = loadFlutterFixture(t, "dump_flutter.json")
+	f.mu.Unlock()
+
+	mb := newMockBridgeServer(t)
+	c.SetFlutterBridge(droidsim.NewFlutterBridgeAt(mb.srv.URL))
+	c.mu.Lock()
+	c.gestureIdleTimeout = 3 * time.Second
+	c.gestureIdlePoll = 10 * time.Millisecond
+	c.mu.Unlock()
+
+	// Idle at once: no wait, so callers need not re-find.
+	if c.WaitGestureIdle("tapOn") {
+		t.Error("WaitGestureIdle = true when /idle is true at once, want false")
+	}
+
+	// A spinner: /idle busy forever, layout unchanged. It must go ahead long
+	// before the 3s ceiling.
+	mb.mu.Lock()
+	mb.idleSeq = []bool{false}
+	mb.idleIdx = 0
+	mb.mu.Unlock()
+	start := time.Now()
+	if !c.WaitGestureIdle("tapOn") {
+		t.Error("WaitGestureIdle = false after waiting on a busy app, want true")
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Errorf("WaitGestureIdle with a stable layout took %s, want well under the 3s ceiling", d)
+	}
+}
+
+func TestTypeTextNoFallbackWhenBridgeReplyLost(t *testing.T) {
+	c, f, _ := newTestClient(t)
+	f.mu.Lock()
+	f.dump = loadFlutterFixture(t, "dump_flutter.json")
+	f.mu.Unlock()
+
+	var inputs atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ping":
+			_, _ = w.Write([]byte(`{"ok":true,"pkg":"p","pid":1}`))
+		case "/input":
+			// The app took the text, then the connection dropped.
+			inputs.Add(1)
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c.SetFlutterBridge(droidsim.NewFlutterBridgeAt(srv.URL))
+
+	if err := c.SendKeyActions("once"); err == nil {
+		t.Fatal("SendKeyActions succeeded after a lost /input reply, want an error")
+	}
+	for _, line := range f.sent() {
+		if strings.HasPrefix(line, "input text ") {
+			t.Fatalf("typed again through control.sock after a lost /input reply: %v", f.sent())
+		}
+	}
+	if inputs.Load() == 0 {
+		t.Fatal("bridge /input was never called")
+	}
+}

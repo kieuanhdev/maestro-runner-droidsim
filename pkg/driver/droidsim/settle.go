@@ -18,6 +18,11 @@ const (
 	bridgeIdlePoll     = 50 * time.Millisecond
 	gestureIdlePoll    = 30 * time.Millisecond
 	gestureIdleTimeout = 3 * time.Second
+	// While /idle stays busy, the semantics layout is sampled every
+	// gestureLayoutPoll; unchanged for gestureLayoutStable means only paint
+	// animates (a spinner) and the gesture may go ahead.
+	gestureLayoutPoll   = 100 * time.Millisecond
+	gestureLayoutStable = 300 * time.Millisecond
 )
 
 // The client is a core.SettleProbe: droidsim shows both halves of "the UI
@@ -117,7 +122,7 @@ func (c *Client) SettleSample(ctx context.Context) (core.SettleSample, error) {
 		if !st.Idle {
 			c.setIdleStreak(0)
 			if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= bridgeIdlePoll {
-				logger.Warn("droidsim: flutter bridge /idle stayed false at settle ceiling (hasScheduledFrame=%v transientCallbacks=%d) — treating as settled",
+				logger.Debug("droidsim: flutter bridge /idle still busy at settle ceiling (hasScheduledFrame=%v transientCallbacks=%d) — the check keeps Maestro timing",
 					st.HasScheduledFrame, st.TransientCallbacks)
 			}
 			return core.SettleSample{}, errFlutterBusy
@@ -177,10 +182,14 @@ func (c *Client) WaitForAnimationToEnd(timeoutMs int) (bool, string, error) {
 	}
 }
 
-// WaitGestureIdle waits until /idle returns true on two consecutive 30ms polls
-// before executing a pointer gesture, capped at 3s. Returns true if an idle wait
-// ran (so selector-based callers re-find the element with post-idle bounds), or
-// false if the bridge is unavailable or errored.
+// WaitGestureIdle waits before a pointer gesture until the Flutter scheduler
+// is idle (/idle true on two consecutive polls) or the semantics layout (every
+// node's bounds and label) has stayed unchanged for gestureLayoutStable: a
+// spinner, shimmer or Lottie keeps scheduling frames forever without moving
+// anything, so waiting for idle alone would cost the full ceiling on every
+// gesture. Capped at gestureIdleTimeout. It reports whether it had to wait (the
+// app was busy at the first poll), so selector-based callers re-find the
+// element with post-animation bounds only then.
 func (c *Client) WaitGestureIdle(op string) bool {
 	b := c.activeBridge()
 	if b == nil || !b.Available() {
@@ -198,7 +207,10 @@ func (c *Client) WaitGestureIdle(op string) bool {
 	deadline := start.Add(timeout)
 	streak := 0
 	polls := 0
+	waited := false
 	var last droidsim.IdleStatus
+	var layout uint64
+	var layoutSince, layoutChecked time.Time
 	for {
 		polls++
 		st, err := b.Idle()
@@ -206,19 +218,43 @@ func (c *Client) WaitGestureIdle(op string) bool {
 			c.handleBridgeError(b, err)
 			logger.Debug("droidsim: pre-%s /idle failed after %s (%d polls): %v — proceeding",
 				op, time.Since(start).Round(time.Millisecond), polls, err)
-			return false
+			if waited {
+				c.Invalidate()
+			}
+			return waited
 		}
 		last = st
 		if st.Idle {
 			streak++
 			if streak >= 2 {
-				logger.Debug("droidsim: pre-%s idle ready in %s (%d polls)",
-					op, time.Since(start).Round(time.Millisecond), polls)
-				c.Invalidate()
-				return true
+				if waited {
+					logger.Debug("droidsim: pre-%s idle ready in %s (%d polls)",
+						op, time.Since(start).Round(time.Millisecond), polls)
+					c.Invalidate()
+				}
+				return waited
 			}
 		} else {
 			streak = 0
+			waited = true
+			now := time.Now()
+			if now.Sub(layoutChecked) >= gestureLayoutPoll {
+				layoutChecked = now
+				if sem, serr := b.Semantics(); serr == nil {
+					h := semanticsLayoutHash(sem)
+					switch {
+					case layoutSince.IsZero() || h != layout:
+						layout, layoutSince = h, now
+					case now.Sub(layoutSince) >= gestureLayoutStable:
+						logger.Debug("droidsim: pre-%s layout stable for %s while /idle busy (hasScheduledFrame=%v transientCallbacks=%d) — proceeding",
+							op, now.Sub(layoutSince).Round(time.Millisecond), st.HasScheduledFrame, st.TransientCallbacks)
+						c.Invalidate()
+						return true
+					}
+				} else {
+					layoutSince = time.Time{}
+				}
+			}
 		}
 		if time.Now().After(deadline) {
 			logger.Warn("droidsim: pre-%s /idle stayed busy after %s ceiling (hasScheduledFrame=%v transientCallbacks=%d) — proceeding",
@@ -228,6 +264,26 @@ func (c *Client) WaitGestureIdle(op string) bool {
 		}
 		time.Sleep(poll)
 	}
+}
+
+// semanticsLayoutHash fingerprints what a gesture depends on: each semantics
+// node's id, bounds and label.
+func semanticsLayoutHash(sem *droidsim.SemanticsDump) uint64 {
+	h := fnv.New64a()
+	var walk func(n *droidsim.SemanticsNode)
+	walk = func(n *droidsim.SemanticsNode) {
+		_, _ = fmt.Fprintf(h, "%d %v %s\x00", n.NodeID, n.Bounds, n.Label)
+		for i := range n.Children {
+			walk(&n.Children[i])
+		}
+		_, _ = h.Write([]byte{1})
+	}
+	if sem != nil {
+		for i := range sem.Roots {
+			walk(&sem.Roots[i])
+		}
+	}
+	return h.Sum64()
 }
 
 // frameCounters reads the vsync callbacks delivered to the app (one per

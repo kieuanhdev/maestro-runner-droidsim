@@ -63,7 +63,9 @@ AUTOTEST_BRIDGE listening port=<port> pkg=<packageName> pid=<pid>
    - If still alive past `10s`, verifies `ps -o command= -p <pid>` still shows `apksim_engine` with the exact `<instanceDir>/launcher.conf` of that instance before sending `SIGKILL` (`kill -9`); mismatches are skipped with a warning.
 3. **Pre-gesture idle wait & re-find:**
    - Before `tapOn` (selector or point), `doubleTapOn`, `longPressOn`, `swipe`, and `scroll`, polls `/idle` every `30ms` (up to a `3s` ceiling) until `idle=true` twice consecutively.
-   - Selector-based gestures re-find the element *after* idle settles so fresh post-animation bounds are used.
+   - While `/idle` stays busy, the semantics layout (node ids, bounds, labels) is sampled every `100ms`; unchanged for `300ms` means only paint is animating (spinner, shimmer, Lottie) and the gesture goes ahead without waiting for the ceiling.
+   - Selector-based gestures re-find the element only when the app was busy and the runner had to wait, so fresh post-animation bounds are used.
+   - Text edits: when `/input` or `/erase` cannot connect, the runner falls back to `control.sock`; when the connection drops after the request was sent, the step fails instead, because typing again could enter the text twice. A failed `/unfocus` is ignored (droidsim shows no soft keyboard).
 4. **Automatic 1x infra crash retry:**
    - When a flow fails on `droidsim` with `no app running (control socket missing)` or a `DROIDSIM-RUN crash signal` log written during the flow under `~/.apksim/logs/`, the runner automatically reruns that flow once and annotates `report.json` / `junit-report.xml` with `infra retry: droidsim crash` and the log path (disable with `--no-droidsim-crash-retry`).
 

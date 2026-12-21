@@ -67,7 +67,7 @@ func (c *Client) awaitFirstFrame() {
 	settled, lastErr := awaitUnchanged(cx, quiet, poll, func() (string, error) { return c.frameState(cx) })
 	if !settled {
 		if hasBridge {
-			logger.Warn("droidsim: first screen /idle did not settle within %s (last: %v) — treating as settled", limit, lastErr)
+			logger.Debug("droidsim: first screen /idle did not settle within %s (last: %v) — continuing", limit, lastErr)
 		} else {
 			logger.Debug("droidsim: first screen did not settle within %s (quiet window %s, last error: %v)", limit, quiet, lastErr)
 		}
