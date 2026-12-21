@@ -292,6 +292,9 @@ build your own tooling.
 **Requirements:** macOS arm64 or Linux x86_64 · Go 1.26+ · `adb` · Google's
 [`android` CLI](https://developer.android.com/tools) with the apksim pack (`android update`, then run `android apksim` once).
 
+Download a build from [Releases](https://github.com/tajchert/maestro-runner-droidsim/releases) (macOS and Linux,
+arm64 and x86_64: `bin/maestro-runner` plus `drivers/`, as in upstream's tarballs), or build it yourself:
+
 ```bash
 git clone <this repo> && cd maestro-runner-droidsim
 go build -o maestro-runner .
