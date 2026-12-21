@@ -1,6 +1,6 @@
 # maestro-runner-droidsim
 
-Private fork of [devicelab-dev/maestro-runner](https://github.com/devicelab-dev/maestro-runner) (Go, runs Maestro YAML
+Public fork of [devicelab-dev/maestro-runner](https://github.com/devicelab-dev/maestro-runner) (Go, runs Maestro YAML
 flows) that adds **droidsim** (apksim, `android apksim` in the Android CLI) as an Android target next to emulators,
 real devices, iOS and web. Upstream is the `upstream` git remote; keep changes additive so upstream merges stay easy.
 
