@@ -1,4 +1,5 @@
-# Fork releases. Pushing a tag like v1.1.31-droidsim.2 builds the tarballs with
+# Fork releases. Pushing a tag like v1.1.31-droidsim.2 checks that ci.yml passed
+# on the tagged commit, builds the tarballs with
 # scripts/release.sh and publishes a GitHub release whose notes are that
 # version's CHANGELOG.md section. Kept apart from upstream's ci.yml (whose
 # GoReleaser job never runs: ci.yml has no tag trigger) so upstream merges stay
@@ -21,6 +22,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   DO_NOT_TRACK: 1
@@ -44,12 +46,19 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Test the tagged source; the scripts below come from the workflow's own
-      # checkout, so an older tag (made before scripts/release.sh) still builds.
-      - name: Test
+      # Tags go on main commits, which ci.yml has already tested: require its
+      # passing run instead of re-running the whole suite here.
+      - name: CI passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git worktree add -q "$RUNNER_TEMP/src" "refs/tags/$TAG"
-          cd "$RUNNER_TEMP/src" && go test -timeout 25m ./...
+          set -euo pipefail
+          sha="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          ok="$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -c "$sha" -s success -L 1 --json databaseId --jq length)"
+          if [ "$ok" != 1 ]; then
+            echo "::error::no passing ci.yml run for $sha ($TAG); wait for CI on main or re-run it, then re-run this job"
+            exit 1
+          fi
 
       - name: Build tarballs and notes
         run: scripts/release.sh "$TAG" dist/release
