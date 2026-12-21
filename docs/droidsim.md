@@ -248,6 +248,8 @@ scripts/e2e.sh --target emulator --device emulator-5554
 - `E2E_NO_TARGET_FLAG=1` omits `--android-target`, which tests the default `auto` selection.
 - `E2E_DRIVER=uiautomator2` passes `--driver` (for the emulator target).
 - Reports and the `takeScreenshot` output go to `e2e/out/` (gitignored).
+- On droidsim the script then records `02_basics_counter` with `--video always` and checks with `ffprobe` that a
+  non-empty `recording.mp4` of at least 0.2 s came out (skipped with a message when ffmpeg is missing).
 
 ### Results
 

@@ -183,10 +183,10 @@ func TestRecordInterval(t *testing.T) {
 		env  string
 		want time.Duration
 	}{
-		{"", DefaultRecordInterval},
+		{"", defaultRecordInterval},
 		{"250", 250 * time.Millisecond},
-		{"0", DefaultRecordInterval},
-		{"fast", DefaultRecordInterval},
+		{"0", defaultRecordInterval},
+		{"fast", defaultRecordInterval},
 	} {
 		t.Setenv(recordIntervalEnv, tt.env)
 		if got := recordInterval(); got != tt.want {

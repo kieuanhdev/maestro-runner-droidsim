@@ -87,3 +87,20 @@ if [ -n "${E2E_DRIVER:-}" ]; then
   ARGS+=(--driver "$E2E_DRIVER")
 fi
 "$ROOT/maestro-runner" ${ARGS[@]+"${ARGS[@]}"} test --output "$ROOT/e2e/out/reports" "$ROOT/e2e/flows/"
+
+# droidsim records the screen host-side (ffmpeg over control-socket screenshots):
+# record one flow and check that a real, playable recording.mp4 comes out.
+if [ "$TARGET" = droidsim ]; then
+  if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+    REC_OUT="$ROOT/e2e/out/recording"
+    rm -rf "$REC_OUT"
+    "$ROOT/maestro-runner" ${ARGS[@]+"${ARGS[@]}"} test --video always --output "$REC_OUT" "$ROOT/e2e/flows/02_basics_counter.yaml"
+    MP4="$(find "$REC_OUT" -name recording.mp4 -size +0 | head -n 1)"
+    [ -n "$MP4" ] || { echo "recording check: no non-empty recording.mp4 under $REC_OUT" >&2; exit 1; }
+    DUR="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$MP4")"
+    awk -v d="$DUR" 'BEGIN { exit !(d + 0 >= 0.2) }' || { echo "recording check: $MP4 lasts ${DUR:-?} s, expected at least 0.2 s" >&2; exit 1; }
+    echo "recording check: $MP4 ($DUR s)"
+  else
+    echo "recording check skipped: ffmpeg/ffprobe not on PATH"
+  fi
+fi

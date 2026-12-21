@@ -26,12 +26,12 @@ import (
 // MP4 that keeps their real timing (variable frame rate), so the clip plays
 // in real time however fast the screenshots came.
 
-// DefaultRecordInterval is the shortest gap between two captured frames
+// defaultRecordInterval is the shortest gap between two captured frames
 // (MAESTRO_DROIDSIM_RECORD_INTERVAL_MS overrides it).
-const DefaultRecordInterval = 100 * time.Millisecond
+const defaultRecordInterval = 100 * time.Millisecond
 
 // recordIntervalEnv names the environment variable that overrides
-// DefaultRecordInterval, in milliseconds.
+// defaultRecordInterval, in milliseconds.
 const recordIntervalEnv = "MAESTRO_DROIDSIM_RECORD_INTERVAL_MS"
 
 // recordIdleFactor keeps the recorder off the app for this many times as long
@@ -227,17 +227,17 @@ func encodeArgs(list, out string) []string {
 	}
 }
 
-// recordInterval is DefaultRecordInterval unless the environment sets a
+// recordInterval is defaultRecordInterval unless the environment sets a
 // positive number of milliseconds.
 func recordInterval() time.Duration {
 	v := strings.TrimSpace(os.Getenv(recordIntervalEnv))
 	if v == "" {
-		return DefaultRecordInterval
+		return defaultRecordInterval
 	}
 	ms, err := strconv.Atoi(v)
 	if err != nil || ms <= 0 {
-		logger.Warn("%s=%q is not a positive number of milliseconds; using %s", recordIntervalEnv, v, DefaultRecordInterval)
-		return DefaultRecordInterval
+		logger.Warn("%s=%q is not a positive number of milliseconds; using %s", recordIntervalEnv, v, defaultRecordInterval)
+		return defaultRecordInterval
 	}
 	return time.Duration(ms) * time.Millisecond
 }
