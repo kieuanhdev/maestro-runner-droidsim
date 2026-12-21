@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.31-droidsim.1] - 2026-12-21
+
+First release of the droidsim fork: upstream main after 1.1.31, plus droidsim support.
+
+### droidsim (fork)
+
+**droidsim is an Android target next to emulators and real devices.** A device is detected as droidsim when `getprop ro.droidsim` prints `1`, never by its serial. A new driver talks to the app through droidsim's control socket and reuses the UIAutomator2 driver's command logic, so existing flows run unchanged. Selectors, taps, text input, scrolling, `launchApp`, `stopApp`, `clearState` and screenshots work; commands that need system UI (such as `openNotifications`) fail with a message naming the command. See `docs/droidsim.md`.
+
+**`--start-droidsim` starts droidsim instances for the run.** It reuses connected instances no other runner holds, starts more on free even ports from 5584 to 5598 until there is one per `--parallel` slot, and stops what it started when the run ends. `MAESTRO_DROIDSIM_PORTS` narrows the port range.
+
+**`--android-target auto|droidsim|emulator` picks the kind of Android device.** `auto` (default) takes any device; `droidsim` takes only droidsim; `emulator` takes any non-droidsim device, including real phones. With `--start-droidsim` the default becomes droidsim only. Combining `--start-droidsim` with `--android-target emulator` is an error.
+
+**Flows can be pinned to a target with tags, and `--emulator-tags` adds more.** A flow tagged for emulators only is skipped on droidsim with a clear reason. `--emulator-tags a,b` (env `MAESTRO_EMULATOR_TAGS`) makes your own tags count as emulator-only.
+
+**`--settle-mode auto|fast|maestro` ends absence checks sooner on droidsim.** `fast` ends a `when:` or `while:` condition, or one scroll of `scrollUntilVisible`, once the UI has been still for 250 ms with no frame drawn, instead of waiting out the timeout. `maestro` keeps Maestro's timing. `auto` (default, env `MAESTRO_SETTLE_MODE`) is `fast` on droidsim and `maestro` elsewhere.
+
+**`launchApp` is faster on droidsim.** It waits for a settled first frame instead of a fixed 1 s pause and makes no `pm grant` calls. `MAESTRO_DROIDSIM_LAUNCH_QUIET_MS` widens the quiet window for apps with a slow splash screen.
+
+**EXPERIMENTAL: `saveAppState` and `restoreAppState` snapshot and restore an app's data on droidsim.** Log in once, save the state under a name, and restore it before each flow instead of repeating the login (about 0.75 s for restore plus `launchApp`). A restore is all-or-nothing, and an interrupted save or restore is repaired on the next call. Droidsim only; the commands may change. See `docs/experimental-app-state.md`.
+
+**`--video always|on-failure` and `--record` produce `recording.mp4` on droidsim.** Frames are captured host-side through the control socket only when the app drew, and encoded with ffmpeg (needs `ffmpeg` on PATH; without it the run warns and goes on). `MAESTRO_DROIDSIM_RECORD_INTERVAL_MS` sets the shortest gap between frames (default 100 ms). In-flow `startRecording`/`stopRecording` still fail on droidsim.
+
+**Parallel runs spread one flow queue over several droidsim instances.** `--start-droidsim --parallel N` runs the flows on N instances. Port reservation is race-free between runners, and Ctrl+C during startup stops what was started.
+
+**The runner builds on Windows.** Process control is unix-only code with a Windows stub, so the Windows binary compiles.
+
+**A sample Android app and end-to-end flows exercise the fork.** `testapps/android/` holds a Compose sample app and `e2e/flows/` the Maestro flows that run against it. `scripts/e2e.sh --target droidsim|emulator` runs those flows on the chosen target and writes reports to `e2e/out/`.
+
+**A reproducible showcase benchmark compares three setups.** `scripts/bench-showcase.sh` runs the same flows with upstream Maestro, this fork on an emulator and this fork on droidsim, interleaved over several rounds, and reports medians (see `docs/benchmark-showcase.md`). On the sample app droidsim is up to 23x faster than Maestro, and 17x faster on login-gated flows with `saveAppState`.
+
+**The README leads with droidsim.** It adds the benchmark charts and a side-by-side recording of the same flows on an emulator and on droidsim.
+
 ### Changed
 
 **A file reached by `runFlow` or `retry` runs its own `onFlowStart` and `onFlowComplete`, as in Maestro ([#277](https://github.com/devicelab-dev/maestro-runner/pull/277)).** Only its `env:` was applied before. Maestro runs a sub-flow's hooks around its commands, so a file written as a shared part (log in, open a screen) can set itself up and clean up after itself. A failing `onFlowStart` skips the file's steps, failing steps still run `onFlowComplete`, and a failing hook fails the `runFlow` (in a `retry`, the attempt). **This changes existing flows:** a `runFlow` of a file that has hooks now runs them.
