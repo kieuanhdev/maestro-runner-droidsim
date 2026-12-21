@@ -25,6 +25,10 @@ real devices, iOS and web. Upstream is the `upstream` git remote; keep changes a
 - droidsim device (machine-local wrapper `droidsim`; without it use `maestro-runner --start-droidsim`): `droidsim start --port N` → adb serial `127.0.0.1:N`; `droidsim stop --port N`. Use your own even port 5584–5598.
   Always `export ADB_MDNS=0 ADB_MDNS_OPENSCREEN=0` and pass `-s <serial>` to adb.
 - e2e: `scripts/e2e.sh --target droidsim|emulator` (runs `e2e/flows/` against the sample app).
+- Release: tags are `v<upstream version>-droidsim.<N>`. Add a `## [<version>]` section to `CHANGELOG.md` on `main`,
+  then push an annotated tag. `.github/workflows/release-droidsim.yml` runs the tests and publishes the GitHub release
+  (tarballs in upstream's layout, notes from that section). Build the same files locally with
+  `scripts/release.sh <tag>` (into `dist/<tag>/`). Upstream's GoReleaser job in `ci.yml` never runs here.
 
 ## Conventions
 - droidsim detection: `getprop ro.droidsim` == `1`. Never assume a serial prefix.

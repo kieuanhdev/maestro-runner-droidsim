@@ -1,0 +1,76 @@
+# Fork releases. Pushing a tag like v1.1.31-droidsim.2 builds the tarballs with
+# scripts/release.sh and publishes a GitHub release whose notes are that
+# version's CHANGELOG.md section. Kept apart from upstream's ci.yml (whose
+# GoReleaser job never runs: ci.yml has no tag trigger) so upstream merges stay
+# clean. workflow_dispatch rebuilds an existing tag; with dry_run (the default)
+# it only uploads the files as a workflow artifact.
+name: Release (droidsim fork)
+
+on:
+  push:
+    tags: ['v*-droidsim.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, e.g. v1.1.31-droidsim.1
+        required: true
+      dry_run:
+        description: Build only; don't create or change the GitHub release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  DO_NOT_TRACK: 1
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Test the tagged source; the scripts below come from the workflow's own
+      # checkout, so an older tag (made before scripts/release.sh) still builds.
+      - name: Test
+        run: |
+          git worktree add -q "$RUNNER_TEMP/src" "refs/tags/$TAG"
+          cd "$RUNNER_TEMP/src" && go test -timeout 25m ./...
+
+      - name: Build tarballs and notes
+        run: scripts/release.sh "$TAG" dist/release
+
+      - name: Upload as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ env.TAG }}
+          path: dist/release/
+
+      - name: Publish GitHub release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist/release
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber ./*.tar.gz ./*.sha256
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag --latest \
+              ./*.tar.gz ./*.sha256
+          fi
